@@ -53,6 +53,21 @@ public partial class SettingsWindow : Window
         AutostartCheck.IsChecked = autostart.IsEnabled(exePath);
         SaveCapturesCheck.IsChecked = settings.SaveCaptures;
         CaptureFolderBox.Text = settings.CaptureFolder;
+
+        Loaded += (_, _) => BringToFront();
+    }
+
+    /// <summary>
+    /// A tray app is a background process, so Windows may open its window behind the active one.
+    /// A short Topmost pulse puts it on top even when activation itself is refused.
+    /// </summary>
+    private void BringToFront()
+    {
+        Topmost = true;
+        Activate();
+        Interop.NativeMethods.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        Topmost = false;
+        TranslateHotkeyBox.Focus();
     }
 
     /// <summary>New settings after "Сохранить"; null when the dialog was cancelled.</summary>

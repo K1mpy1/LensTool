@@ -49,7 +49,7 @@
                     <TextBlock Text="Переводить на" Width="150" VerticalAlignment="Center" />
                     <ComboBox x:Name="TargetLanguageBox" DisplayMemberPath="Name" SelectedValuePath="Code" />
                 </DockPanel>
-                <TextBlock Text="Движки (используются по порядку, следующий — если предыдущий недоступен):" Margin="0,0,0,4" />
+                <TextBlock Text="Движки (используются по порядку, следующий — если предыдущий недоступен):" Margin="0,0,0,4" TextWrapping="Wrap" />
 
                 <CheckBox x:Name="GoogleCheck" Content="Google Cloud Translation" Margin="0,4,0,2" />
                 <DockPanel Margin="20,0,0,4">

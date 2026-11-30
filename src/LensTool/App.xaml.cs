@@ -125,7 +125,12 @@ public partial class App : Application
         {
             if (EventWaitHandle.TryOpenExisting($@"Local\{InstanceId}.Activate", out var existing))
                 using (existing)
+                {
+                    // The new process was just started by the user and may take the foreground; pass that right on,
+                    // otherwise the settings window of the running copy opens behind other windows.
+                    Interop.NativeMethods.AllowSetForegroundWindow(Interop.NativeMethods.ASFW_ANY);
                     existing.Set();
+                }
             _instanceMutex.Dispose();
             _instanceMutex = null;
             Shutdown();
@@ -133,9 +138,9 @@ public partial class App : Application
         }
 
         _secondInstanceEvent = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{InstanceId}.Activate");
+        // Launching LensTool again while it runs in the tray opens its settings.
         _secondInstanceWait = ThreadPool.RegisterWaitForSingleObject(_secondInstanceEvent,
-            (_, _) => Dispatcher.BeginInvoke(() =>
-                _tray?.ShowBalloon("LensTool уже запущен", "Программа работает в трее.")),
+            (_, _) => Dispatcher.BeginInvoke(OpenSettings),
             null, Timeout.Infinite, executeOnlyOnce: false);
 
         DispatcherUnhandledException += OnUnhandledException;

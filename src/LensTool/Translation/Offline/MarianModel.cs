@@ -24,7 +24,7 @@ public sealed class MarianModel : IDisposable
     private readonly string[] _pieces;
     private readonly int _unkId, _eosId, _padId, _decoderStartId;
 
-    public MarianModel(string folder)
+    public MarianModel(string folder, string encoderFile = "encoder_model_quantized.onnx", string decoderFile = "decoder_model_quantized.onnx")
     {
         using (var spm = File.OpenRead(Path.Combine(folder, "source.spm")))
             _sourceTokenizer = SentencePieceTokenizer.Create(spm, addBeginningOfSentence: false, addEndOfSentence: false);
@@ -42,8 +42,8 @@ public sealed class MarianModel : IDisposable
         _unkId = _vocab.GetValueOrDefault("<unk>", 1);
 
         var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
-        _encoder = new InferenceSession(Path.Combine(folder, "encoder_model_quantized.onnx"), options);
-        _decoder = new InferenceSession(Path.Combine(folder, "decoder_model_quantized.onnx"), options);
+        _encoder = new InferenceSession(Path.Combine(folder, encoderFile), options);
+        _decoder = new InferenceSession(Path.Combine(folder, decoderFile), options);
     }
 
     /// <summary>Translates one sentence (or a short paragraph).</summary>

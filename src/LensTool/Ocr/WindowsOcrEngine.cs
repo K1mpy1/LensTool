@@ -22,18 +22,17 @@ public sealed class WindowsOcrEngine : IOcrEngine
     private const double TargetLineHeight = 40;
     private const double MaxScale = 4;
 
-    // Share of Latin letters at which text is treated as English (auto mode).
-    private const double LatinShareForFallback = 0.6;
+    // After the first pass, at most this many re-recognitions with a better-suited recognizer.
+    private const int MaxLanguageHops = 2;
 
     private readonly WinOcrEngine _engine;
-
-    // A recognizer for a non-Latin language (ru etc.) misreads English,
-    // so in auto mode Latin text is re-recognized with an English engine.
-    private readonly WinOcrEngine? _latinFallback;
+    private readonly bool _auto;
+    private readonly Dictionary<string, WinOcrEngine> _byLanguage = [];
 
     /// <param name="languageTag">BCP-47 tag (e.g. "ru", "en-US"); null = auto from Windows profile languages.</param>
     public WindowsOcrEngine(string? languageTag = null)
     {
+        _auto = languageTag is null;
         var engine = languageTag is null
             ? WinOcrEngine.TryCreateFromUserProfileLanguages()
             : WinOcrEngine.IsLanguageSupported(new Language(languageTag))
@@ -43,23 +42,21 @@ public sealed class WindowsOcrEngine : IOcrEngine
         _engine = engine ?? throw new OcrUnavailableException(languageTag is null
             ? "Для языков Windows не установлено распознавание текста (OCR). Добавьте языковой пакет в «Параметры → Время и язык»."
             : $"Язык OCR «{languageTag}» не установлен. Доступны: {string.Join(", ", AvailableLanguages)}.");
-
-        if (languageTag is null && _engine.RecognizerLanguage.Script != "Latn")
-        {
-            var english = WinOcrEngine.AvailableRecognizerLanguages
-                .FirstOrDefault(l => l.LanguageTag.StartsWith("en", StringComparison.OrdinalIgnoreCase));
-            if (english is not null)
-                _latinFallback = WinOcrEngine.TryCreateFromLanguage(english);
-        }
     }
 
-    public string Name => _latinFallback is null
-        ? $"Windows OCR ({_engine.RecognizerLanguage.LanguageTag})"
-        : $"Windows OCR ({_engine.RecognizerLanguage.LanguageTag}, латиница — {_latinFallback.RecognizerLanguage.LanguageTag})";
+    public string Name => _auto
+        ? $"Windows OCR (авто, начиная с {_engine.RecognizerLanguage.LanguageTag})"
+        : $"Windows OCR ({_engine.RecognizerLanguage.LanguageTag})";
 
     public static IReadOnlyList<string> AvailableLanguages =>
         WinOcrEngine.AvailableRecognizerLanguages.Select(l => l.LanguageTag).ToList();
 
+    /// <summary>
+    /// In auto mode the text is read with the profile language first; then its language is detected and,
+    /// if another installed recognizer fits it better (Spanish text → es-ES, Japanese → ja), it is read again.
+    /// Latin text without its own recognizer goes to English, which reads accented letters best.
+    /// When the first pass finds nothing, the other installed recognizers are tried.
+    /// </summary>
     public async Task<OcrResult> RecognizeAsync(BitmapSource image, CancellationToken cancellationToken = default)
     {
         if (!image.IsFrozen)
@@ -68,17 +65,62 @@ public sealed class WindowsOcrEngine : IOcrEngine
         var sw = Stopwatch.StartNew();
         var result = await RecognizeWithAsync(_engine, image, cancellationToken);
 
-        if (_latinFallback is not null && LatinShare(result.Text) >= LatinShareForFallback)
-        {
-            var latin = await RecognizeWithAsync(_latinFallback, image, cancellationToken);
-            if (!latin.IsEmpty)
-                result = latin;
-            AppLog.Info($"OCR: текст латиницей, перераспознан как {_latinFallback.RecognizerLanguage.LanguageTag}");
-        }
+        if (_auto && result.IsEmpty)
+            result = await TryOtherRecognizersAsync(image, result, cancellationToken);
+        else if (_auto)
+            result = await RecognizeInDetectedLanguageAsync(image, result, cancellationToken);
 
         AppLog.Info($"OCR {result.Language}: {image.PixelWidth}x{image.PixelHeight}, строк {result.Lines.Count}, " +
                     $"символов {result.Text.Length}, {sw.ElapsedMilliseconds} мс");
         return result;
+    }
+
+    private async Task<OcrResult> RecognizeInDetectedLanguageAsync(BitmapSource image, OcrResult result, CancellationToken ct)
+    {
+        for (int hop = 0; hop < MaxLanguageHops; hop++)
+        {
+            string language = LanguageDetector.Detect(result.Text);
+            var better = EngineFor(language) ?? (LanguageDetector.IsLatin(language) ? EngineFor("en") : null);
+            if (better is null || better.RecognizerLanguage.LanguageTag == result.Language)
+                break;
+
+            var again = await RecognizeWithAsync(better, image, ct);
+            if (again.IsEmpty)
+                break;
+            AppLog.Info($"OCR: похоже на «{language}», перераспознан как {again.Language}");
+            result = again;
+        }
+        return result;
+    }
+
+    private async Task<OcrResult> TryOtherRecognizersAsync(BitmapSource image, OcrResult empty, CancellationToken ct)
+    {
+        foreach (var language in WinOcrEngine.AvailableRecognizerLanguages)
+        {
+            if (language.LanguageTag == _engine.RecognizerLanguage.LanguageTag
+                || WinOcrEngine.TryCreateFromLanguage(language) is not { } engine)
+                continue;
+            var result = await RecognizeWithAsync(engine, image, ct);
+            if (!result.IsEmpty)
+            {
+                AppLog.Info($"OCR: текст найден только распознавателем {language.LanguageTag}");
+                return await RecognizeInDetectedLanguageAsync(image, result, ct);
+            }
+        }
+        return empty;
+    }
+
+    /// <summary>An installed recognizer for a base language ("es" → es-ES, "ja" → ja), or null.</summary>
+    private WinOcrEngine? EngineFor(string language)
+    {
+        if (_byLanguage.TryGetValue(language, out var cached))
+            return cached;
+        var tag = WinOcrEngine.AvailableRecognizerLanguages.FirstOrDefault(l =>
+            string.Equals(l.LanguageTag.Split('-')[0], language, StringComparison.OrdinalIgnoreCase));
+        if (tag is null || WinOcrEngine.TryCreateFromLanguage(tag) is not { } engine)
+            return null;
+        _byLanguage[language] = engine;
+        return engine;
     }
 
     private static async Task<OcrResult> RecognizeWithAsync(WinOcrEngine engine, BitmapSource image, CancellationToken ct)
@@ -118,21 +160,6 @@ public sealed class WindowsOcrEngine : IOcrEngine
             lines.Add(new OcrLine(line.Text, bounds));
         }
         return new OcrResult(lines, engine.RecognizerLanguage.LanguageTag);
-    }
-
-    /// <summary>Share of Latin letters among all letters of the text.</summary>
-    private static double LatinShare(string text)
-    {
-        int letters = 0, latin = 0;
-        foreach (char c in text)
-        {
-            if (!char.IsLetter(c))
-                continue;
-            letters++;
-            if (c <= 'ɏ') // Basic Latin … Latin Extended-B
-                latin++;
-        }
-        return letters == 0 ? 0 : (double)latin / letters;
     }
 
     private static SoftwareBitmap ToSoftwareBitmap(BitmapSource image, double scale)

@@ -30,6 +30,8 @@ public class WindowsOcrEngineTests
     [InlineData("The quick brown fox jumps over the lazy dog", "en-US")]
     [InlineData("Съешь же ещё этих мягких французских булок", "ru")]
     [InlineData("Нажмите Save, чтобы сохранить файл", "ru")]
+    // German has its own recognizer installed here (de-DE), so it is read with it.
+    [InlineData("Die Katze schläft und der Hund spielt im Garten", "de-DE")]
     public async Task AutoModePicksEngineByScript(string text, string expectedLanguage)
     {
         var result = await new WindowsOcrEngine().RecognizeAsync(RenderText(text, 14));

@@ -15,8 +15,20 @@ public class OfflineTranslatorTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("Привет, мир", "ru")]
     [InlineData("Нажмите Save, чтобы сохранить файл", "ru")]
     [InlineData("12345", "en")]
+    [InlineData("¿Dónde está la estación de tren?", "es")]
+    [InlineData("El gato duerme en la casa y los niños juegan", "es")]
+    [InlineData("Je ne sais pas où est la gare, mais c'est près du café", "fr")]
+    [InlineData("Les enfants jouent dans le parc avec le chien", "fr")]
+    [InlineData("Ich weiß nicht, wo der Bahnhof ist", "de")]
+    [InlineData("Die Katze schläft und der Hund spielt im Garten", "de")]
+    [InlineData("The cat is sleeping and the dog is playing", "en")]
+    [InlineData("Привіт, як справи? Їжак і ґанок", "uk")]
+    [InlineData("Що ти робиш сьогодні ввечері?", "uk")]
+    [InlineData("Съешь ещё этих мягких булок", "ru")]
+    [InlineData("今日はいい天気ですね", "ja")]
+    [InlineData("ファイルを保存しました", "ja")]
     public void DetectsLanguageByScript(string text, string expected) =>
-        Assert.Equal(expected, OfflineTranslator.DetectLanguage(text));
+        Assert.Equal(expected, LanguageDetector.Detect(text));
 
     [Fact]
     public void SplitsParagraphsAndSentences()
@@ -27,6 +39,10 @@ public class OfflineTranslatorTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal(["First one.", "Second one!", "Version 2.0 is out"], parts[0]);
         Assert.Equal(["New paragraph."], parts[1]);
     }
+
+    [Fact]
+    public void SplitsJapaneseSentences() =>
+        Assert.Equal(["駅はどこですか。", "今日はいい天気ですね。"], OfflineTranslator.SplitSentences("駅はどこですか。今日はいい天気ですね。")[0]);
 
     [Fact]
     public async Task TextAlreadyInTargetLanguageIsReturnedAsIs()
@@ -43,7 +59,75 @@ public class OfflineTranslatorTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         var translator = new OfflineTranslator(new ModelStore(Path.GetTempPath(), new HttpClient(new FakeHandler(HttpStatusCode.NotFound, ""))));
 
-        await Assert.ThrowsAsync<TranslatorUnavailableException>(() => translator.TranslateAsync("Hello", "DE"));
+        await Assert.ThrowsAsync<TranslatorUnavailableException>(() => translator.TranslateAsync("Hello", "IT"));
+    }
+
+    [Theory]
+    [InlineData("en", "ru", "opus-mt-en-ru")]
+    [InlineData("ru", "en", "opus-mt-ru-en")]
+    [InlineData("es", "en", "opus-mt-es-en")]
+    [InlineData("en", "ja", "opus-mt-en-ja")]
+    [InlineData("es", "ru", "opus-mt-es-en + opus-mt-en-ru")]
+    [InlineData("ja", "ru", "opus-mt-ja-en + opus-mt-en-ru")]
+    [InlineData("ru", "ja", "opus-mt-ru-en + opus-mt-en-ja")]
+    [InlineData("uk", "de", "opus-mt-uk-en + opus-mt-en-de")]
+    [InlineData("ru", "fr", "opus-mt-ru-en + opus-mt-en-fr")]
+    public void RoutesDirectlyOrThroughEnglish(string source, string target, string expected) =>
+        Assert.Equal(expected, string.Join(" + ", OfflineTranslator.Route(source, target)!.Select(m => m.Id)));
+
+    /// <summary>Real models (downloaded into LENSTOOL_TEST_MODELS if missing): each language → Russian through English.</summary>
+    [EnvironmentFact("LENSTOOL_TEST_MODELS")]
+    public async Task TranslatesOtherLanguagesToRussian()
+    {
+        string folder = Environment.GetEnvironmentVariable("LENSTOOL_TEST_MODELS")!;
+        using var translator = new OfflineTranslator(new ModelStore(folder, new HttpClient { Timeout = Timeout.InfiniteTimeSpan }));
+        // Every sentence asks where the station is; the exact wording of the rest may vary.
+        (string Text, string Language)[] cases =
+        [
+            ("¿Dónde está la estación de tren? Hoy hace buen tiempo.", "ES"),
+            ("Je ne sais pas où est la gare. Il fait beau aujourd'hui.", "FR"),
+            ("Ich weiß nicht, wo der Bahnhof ist. Heute ist das Wetter schön.", "DE"),
+            ("Я не знаю, де вокзал. Сьогодні гарна погода, і їжак гуляє.", "UK"),
+            ("駅はどこですか。今日はいい天気ですね。", "JA"),
+        ];
+
+        var failures = new List<string>();
+        foreach (var (text, language) in cases)
+        {
+            var result = await translator.TranslateAsync(text, "RU");
+            output.WriteLine($"{language}: {text}{Environment.NewLine}  → {result.Text}");
+            if (result.DetectedSourceLanguage != language)
+                failures.Add($"{language}: определён как {result.DetectedSourceLanguage}");
+            else if (!System.Text.RegularExpressions.Regex.IsMatch(result.Text, "вокзал|станци", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                failures.Add($"{language}: {result.Text}");
+        }
+        Assert.Empty(failures);
+    }
+
+    [Theory]
+    [InlineData("it", "ru")]
+    [InlineData("ru", "zh")]
+    public void UncoveredPairHasNoRoute(string source, string target) =>
+        Assert.Null(OfflineTranslator.Route(source, target));
+
+    [Fact]
+    public void EveryPairOfSupportedLanguagesHasARoute()
+    {
+        foreach (string source in OfflineTranslator.SupportedLanguages)
+            foreach (string target in OfflineTranslator.SupportedLanguages.Where(t => t != source))
+                Assert.NotNull(OfflineTranslator.Route(source, target));
+    }
+
+    [Fact]
+    public void EveryModelNamesItsEncoderAndDecoder()
+    {
+        foreach (var model in OpusModel.All)
+        {
+            Assert.StartsWith("encoder_model", model.EncoderFile);
+            Assert.StartsWith("decoder_model", model.DecoderFile);
+            Assert.All(model.Files, f => Assert.Matches("^[0-9a-f]{64}$", f.Sha256));
+            Assert.Equal(40, model.Revision.Length);
+        }
     }
 
     /// <summary>Real models: set LENSTOOL_TEST_MODELS to a folder with opus-mt-en-ru / opus-mt-ru-en.</summary>

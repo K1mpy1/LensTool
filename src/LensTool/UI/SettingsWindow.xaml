@@ -63,7 +63,7 @@
                     <PasswordBox x:Name="DeepLKeyBox" Padding="4,3" ToolTip="Ключ API; пусто — не менять" />
                 </DockPanel>
 
-                <CheckBox x:Name="OfflineCheck" Content="Офлайн (английский ↔ русский, без интернета и лимитов)" Margin="0,4,0,2" />
+                <CheckBox x:Name="OfflineCheck" Content="Офлайн (RU, EN, ES, FR, DE, UK, JA — без интернета и лимитов)" Margin="0,4,0,2" />
 
                 <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
                            Text="Ключи сохраняются в переменные окружения Windows (GOOGLE_TRANSLATE_API_KEY, DEEPL_API_KEY), а не в файлы программы. Пустое поле — ключ не меняется." />

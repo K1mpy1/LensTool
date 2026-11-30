@@ -6,7 +6,8 @@ using LensTool.Translation.Offline;
 namespace LensTool.Translation;
 
 /// <summary>
-/// Offline translation with Opus-MT models (English ↔ Russian). No key, no limits, text stays on this PC.
+/// Offline translation with Marian models between English, Russian, Spanish, French, German, Ukrainian
+/// and Japanese (pairs without a direct model go through English). No key, no limits, text stays on this PC.
 /// The model for a direction is downloaded on first use and kept loaded afterwards.
 /// </summary>
 public sealed partial class OfflineTranslator(ModelStore store) : ITranslator, IDisposable
@@ -22,44 +23,53 @@ public sealed partial class OfflineTranslator(ModelStore store) : ITranslator, I
         CancellationToken cancellationToken = default)
     {
         string target = BaseLanguage(targetLanguage);
-        string source = sourceLanguage is null ? DetectLanguage(text) : BaseLanguage(sourceLanguage);
+        string source = sourceLanguage is null ? LanguageDetector.Detect(text) : BaseLanguage(sourceLanguage);
 
         // Already in the target language: nothing to do (TranslationService then asks for the fallback target).
         if (source == target)
             return new TranslationResult(text, source.ToUpperInvariant(), targetLanguage.ToUpperInvariant());
 
-        var definition = OpusModel.All.FirstOrDefault(m => m.Source == source && m.Target == target)
+        var route = Route(source, target)
             ?? throw new TranslatorUnavailableException(
-                $"Офлайн-перевод поддерживает только английский ↔ русский, а не {source.ToUpperInvariant()} → {target.ToUpperInvariant()}.");
-
-        MarianModel model;
-        try
-        {
-            model = await LoadAsync(definition, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            throw new TranslationException($"Не удалось подготовить офлайн-модель {definition.Id}: {ex.Message}", ex);
-        }
+                $"Офлайн-перевод поддерживает {string.Join(", ", SupportedLanguages.Select(l => l.ToUpperInvariant()))}, " +
+                $"а не {source.ToUpperInvariant()} → {target.ToUpperInvariant()}.");
 
         var sw = Stopwatch.StartNew();
-        string translated = await Task.Run(() => TranslateParagraphs(model, text, cancellationToken), cancellationToken);
-        AppLog.Info($"Offline {definition.Id}: {text.Length} символов, {sw.ElapsedMilliseconds} мс");
+        string translated = text;
+        foreach (var definition in route)
+        {
+            MarianModel model;
+            try
+            {
+                model = await LoadAsync(definition, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new TranslationException($"Не удалось подготовить офлайн-модель {definition.Id}: {ex.Message}", ex);
+            }
+            string input = translated;
+            translated = await Task.Run(() => TranslateParagraphs(model, input, cancellationToken), cancellationToken);
+        }
+        AppLog.Info($"Offline {string.Join(" + ", route.Select(m => m.Id))}: {text.Length} символов, {sw.ElapsedMilliseconds} мс");
         return new TranslationResult(translated, source.ToUpperInvariant(), targetLanguage.ToUpperInvariant());
     }
 
-    /// <summary>"RU" or "EN" by the dominant script: Cyrillic letters mean Russian, anything else English.</summary>
-    public static string DetectLanguage(string text)
+    /// <summary>Languages the offline models cover (base codes).</summary>
+    public static IReadOnlyList<string> SupportedLanguages => LanguageDetector.Languages;
+
+    /// <summary>
+    /// Models to run in order: a direct model when there is one, otherwise source → English → target.
+    /// Null when the pair is not covered.
+    /// </summary>
+    public static IReadOnlyList<OpusModel>? Route(string source, string target)
     {
-        int cyrillic = 0, latin = 0;
-        foreach (char c in text)
-        {
-            if (c is >= 'Ѐ' and <= 'ӿ')
-                cyrillic++;
-            else if (char.IsAsciiLetter(c))
-                latin++;
-        }
-        return cyrillic > latin ? "ru" : "en";
+        if (Find(source, target) is { } direct)
+            return [direct];
+        return Find(source, "en") is { } toEnglish && Find("en", target) is { } fromEnglish
+            ? [toEnglish, fromEnglish]
+            : null;
+
+        static OpusModel? Find(string from, string to) => OpusModel.All.FirstOrDefault(m => m.Source == from && m.Target == to);
     }
 
     /// <summary>Splits text into paragraphs and sentences: Marian translates sentence-sized input best.</summary>
@@ -94,7 +104,7 @@ public sealed partial class OfflineTranslator(ModelStore store) : ITranslator, I
                 {
                     string folder = await store.EnsureAsync(definition);
                     var sw = Stopwatch.StartNew();
-                    var model = new MarianModel(folder);
+                    var model = new MarianModel(folder, definition.EncoderFile, definition.DecoderFile);
                     AppLog.Info($"Модель {definition.Id} загружена за {sw.ElapsedMilliseconds} мс");
                     return model;
                 });
@@ -108,8 +118,9 @@ public sealed partial class OfflineTranslator(ModelStore store) : ITranslator, I
 
     private static string BaseLanguage(string code) => code.Split('-')[0].ToLowerInvariant();
 
-    // A sentence ends with . ! ? or … followed by whitespace and an uppercase letter, digit or opening quote.
-    [GeneratedRegex(@"(?<=[.!?…])\s+(?=[\p{Lu}\d""«(])")]
+    // A sentence ends with . ! ? or … followed by whitespace and an uppercase letter, digit or opening quote,
+    // or with Japanese 。！？, which are not followed by a space.
+    [GeneratedRegex(@"(?<=[.!?…])\s+(?=[\p{Lu}\d""«(])|(?<=[。！？])\s*")]
     private static partial Regex SentenceBoundary();
 
     public void Dispose()

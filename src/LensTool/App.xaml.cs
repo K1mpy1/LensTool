@@ -76,11 +76,9 @@ public partial class App : Application
         var (translator, key, variable) = _engines[engine];
         if (!translator.IsMetered)
         {
-            var missing = OpusModel.All.Where(m => !_modelStore.IsInstalled(m))
-                .Select(m => $"{m.Source}→{m.Target}".ToUpperInvariant()).ToList();
-            return missing.Count == 0
-                ? $"{engine}: без лимита, модели скачаны"
-                : $"{engine}: без лимита; {string.Join(", ", missing)} скачается при первом переводе";
+            // Models download on first use of a direction, so only the count is useful here.
+            int installed = OpusModel.All.Count(_modelStore.IsInstalled);
+            return $"{engine}: без лимита, скачано моделей {installed} из {OpusModel.All.Count}";
         }
         if (key() is null)
             return $"{engine}: нет ключа ({variable})";

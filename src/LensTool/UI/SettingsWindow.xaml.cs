@@ -15,11 +15,11 @@ public partial class SettingsWindow : Window
 {
     private sealed record Choice(string Name, string? Code);
 
+    // Languages the offline models cover, so every choice works without online engines.
     private static readonly Choice[] TargetLanguages =
     [
-        new("Русский", "RU"), new("English", "EN-US"), new("Deutsch", "DE"), new("Français", "FR"),
-        new("Español", "ES"), new("Italiano", "IT"), new("Polski", "PL"), new("Українська", "UK"),
-        new("Português", "PT-BR"), new("中文", "ZH"), new("日本語", "JA"),
+        new("Русский", "RU"), new("English", "EN-US"), new("Español", "ES"), new("Français", "FR"),
+        new("Deutsch", "DE"), new("Українська", "UK"), new("日本語", "JA"),
     ];
 
     private readonly AppSettings _original;

@@ -59,6 +59,15 @@ public sealed class TrayIcon : IDisposable
     /// <summary>Tooltip of the tray icon; Windows truncates it to 127 characters.</summary>
     public void SetTooltip(string text) => _notifyIcon.Text = text.Length > 127 ? text[..127] : text;
 
+    /// <summary>Removes all menu items, so the menu can be rebuilt after settings change.</summary>
+    public void ClearMenu()
+    {
+        foreach (var item in _notifyIcon.ContextMenuStrip!.Items.Cast<Forms.ToolStripItem>().ToList())
+            item.Dispose();
+        _notifyIcon.ContextMenuStrip.Items.Clear();
+        _infoItems.Clear();
+    }
+
     public void AddSeparator() => _notifyIcon.ContextMenuStrip!.Items.Add(new Forms.ToolStripSeparator());
 
     public void ShowBalloon(string title, string text, bool isError = false, Action? onClick = null)

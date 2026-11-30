@@ -1,0 +1,98 @@
+<Window x:Class="LensTool.UI.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:LensTool.UI"
+        Title="LensTool — настройки"
+        Width="520"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI"
+        FontSize="13"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <Style TargetType="GroupBox">
+            <Setter Property="Margin" Value="0,0,0,10" />
+            <Setter Property="Padding" Value="8,6" />
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#666" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </Window.Resources>
+
+    <StackPanel Margin="14">
+        <GroupBox Header="Горячие клавиши">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="150" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="Перевод области" VerticalAlignment="Center" />
+                <ui:HotkeyBox x:Name="TranslateHotkeyBox" Grid.Column="1" Margin="0,2" Padding="4,3" />
+                <TextBlock Grid.Row="1" Text="Поиск по картинке" VerticalAlignment="Center" />
+                <ui:HotkeyBox x:Name="SearchHotkeyBox" Grid.Row="1" Grid.Column="1" Margin="0,2" Padding="4,3" />
+                <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Hint}" Margin="0,4,0,0"
+                           Text="Щёлкните по полю и нажмите сочетание с Ctrl, Alt или Win. Пока окно открыто, горячие клавиши не работают." />
+            </Grid>
+        </GroupBox>
+
+        <GroupBox Header="Перевод">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="Переводить на" Width="150" VerticalAlignment="Center" />
+                    <ComboBox x:Name="TargetLanguageBox" DisplayMemberPath="Name" SelectedValuePath="Code" />
+                </DockPanel>
+                <TextBlock Text="Движки (используются по порядку, следующий — если предыдущий недоступен):" Margin="0,0,0,4" />
+
+                <CheckBox x:Name="GoogleCheck" Content="Google Cloud Translation" Margin="0,4,0,2" />
+                <DockPanel Margin="20,0,0,4">
+                    <TextBlock x:Name="GoogleKeyStatus" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center" Style="{StaticResource Hint}" />
+                    <PasswordBox x:Name="GoogleKeyBox" Padding="4,3" ToolTip="Ключ API; пусто — не менять" />
+                </DockPanel>
+
+                <CheckBox x:Name="DeepLCheck" Content="DeepL" Margin="0,4,0,2" />
+                <DockPanel Margin="20,0,0,4">
+                    <TextBlock x:Name="DeepLKeyStatus" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center" Style="{StaticResource Hint}" />
+                    <PasswordBox x:Name="DeepLKeyBox" Padding="4,3" ToolTip="Ключ API; пусто — не менять" />
+                </DockPanel>
+
+                <CheckBox x:Name="OfflineCheck" Content="Офлайн (английский ↔ русский, без интернета и лимитов)" Margin="0,4,0,2" />
+
+                <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
+                           Text="Ключи сохраняются в переменные окружения Windows (GOOGLE_TRANSLATE_API_KEY, DEEPL_API_KEY), а не в файлы программы. Пустое поле — ключ не меняется." />
+            </StackPanel>
+        </GroupBox>
+
+        <GroupBox Header="Распознавание текста">
+            <DockPanel>
+                <TextBlock Text="Язык" Width="150" VerticalAlignment="Center" />
+                <ComboBox x:Name="OcrLanguageBox" DisplayMemberPath="Name" SelectedValuePath="Code" />
+            </DockPanel>
+        </GroupBox>
+
+        <GroupBox Header="Общие">
+            <StackPanel>
+                <CheckBox x:Name="AutostartCheck" Content="Запускать вместе с Windows" Margin="0,2" />
+                <CheckBox x:Name="SaveCapturesCheck" Content="Сохранять выделенные области в папку" Margin="0,6,0,2" />
+                <DockPanel Margin="20,2,0,0" IsEnabled="{Binding IsChecked, ElementName=SaveCapturesCheck}">
+                    <Button DockPanel.Dock="Right" Content="Обзор…" Padding="10,2" Margin="6,0,0,0" Click="OnBrowseClick" />
+                    <TextBox x:Name="CaptureFolderBox" Padding="4,3" />
+                </DockPanel>
+            </StackPanel>
+        </GroupBox>
+
+        <TextBlock x:Name="ErrorText" Foreground="#C62828" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="SaveButton" Content="Сохранить" IsDefault="True" Padding="16,4" Margin="0,0,8,0" Click="OnSaveClick" />
+            <Button Content="Отмена" IsCancel="True" Padding="16,4" />
+        </StackPanel>
+    </StackPanel>
+</Window>

@@ -17,7 +17,8 @@ public partial class App : Application
 {
     private const string InstanceId = "LensTool.{9C3F6A52-4E1B-4F7D-9A0E-2B7C5D8E1F34}";
 
-    private readonly AppSettings _settings = new();
+    private readonly Autostart _autostart = new();
+    private AppSettings _settings = SettingsStore.Load(SettingsStore.DefaultPath);
     private readonly RegionSelector _selector = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
     private readonly UsageTracker _usage = new(UsageTracker.DefaultFilePath);
@@ -26,7 +27,7 @@ public partial class App : Application
     private readonly OfflineTranslator _offline;
     private readonly DeepLTranslator _deepl;
     private readonly Dictionary<string, (ITranslator Engine, Func<string?> Key, string KeyVariable)> _engines;
-    private readonly TranslationService _translation;
+    private TranslationService _translation = null!;
     private readonly IImageSearchProvider _imageSearch;
 
     private Mutex? _instanceMutex;
@@ -36,6 +37,7 @@ public partial class App : Application
     private GlobalHotkeys? _hotkeys;
     private IOcrEngine? _ocr;
     private TranslationPopup? _popup;
+    private SettingsWindow? _settingsWindow;
 
     public App()
     {
@@ -64,11 +66,7 @@ public partial class App : Application
             [_offline.Name] = (_offline, () => "", ""),
         };
 
-        // Engines are tried in the order from settings: Google, then DeepL, then the offline model as the last resort.
-        var chain = new FallbackTranslator(
-            _settings.TranslationEngines.Select(name => _engines[name].Engine).ToList(),
-            _usage, _settings.FreeCharactersPerMonth, _settings.SwitchEngineAtShare);
-        _translation = new TranslationService(chain, _settings.TargetLanguage, _settings.FallbackTargetLanguage);
+        BuildTranslation();
         _imageSearch = new GoogleLensSearch(CopyImageToClipboard);
     }
 
@@ -143,39 +141,114 @@ public partial class App : Application
         DispatcherUnhandledException += OnUnhandledException;
         AppLog.Info("Запуск LensTool");
 
+        AppLog.Info($"Настройки: {SettingsStore.DefaultPath}");
+
         _tray = new TrayIcon("LensTool");
+        _tray.MenuOpening += () => _ = SyncDeepLUsageAsync();
+        BuildTrayMenu();
+
+        UpdateUsageDisplay();
+        _ = SyncDeepLUsageAsync();
+
+        if (!ReportHotkeyConflicts(RegisterHotkeys()))
+            _tray.ShowBalloon("LensTool запущен",
+                $"{_settings.TranslateHotkey} — перевод, {_settings.ImageSearchHotkey} — поиск по картинке.");
+    }
+
+    /// <summary>Engines are tried in the order from settings: Google, then DeepL, then the offline model as the last resort.</summary>
+    private void BuildTranslation()
+    {
+        var chain = new FallbackTranslator(
+            _settings.TranslationEngines.Select(name => _engines[name].Engine).ToList(),
+            _usage, _settings.FreeCharactersPerMonth, _settings.SwitchEngineAtShare);
+        _translation = new TranslationService(chain, _settings.TargetLanguage, _settings.FallbackTargetLanguage);
+    }
+
+    private void BuildTrayMenu()
+    {
+        _tray!.ClearMenu();
         _tray.AddMenuItem("Перевести область", () => StartCapture(CaptureMode.Translate), _settings.TranslateHotkey.ToString(), bold: true);
         _tray.AddMenuItem("Поиск по картинке", () => StartCapture(CaptureMode.ImageSearch), _settings.ImageSearchHotkey.ToString());
         _tray.AddSeparator();
         _tray.AddInfoItem(() => "Перевод:");
         foreach (string engine in _settings.TranslationEngines)
             _tray.AddInfoItem(() => "    " + UsageLine(engine));
-        _tray.MenuOpening += () => _ = SyncDeepLUsageAsync();
         _tray.AddSeparator();
         if (_settings.SaveCaptures)
-        {
             _tray.AddMenuItem("Открыть папку снимков", OpenCaptureFolder);
-            _tray.AddSeparator();
-        }
+        _tray.AddMenuItem("Настройки…", OpenSettings);
+        _tray.AddSeparator();
         _tray.AddMenuItem("Выход", Shutdown);
+    }
 
-        UpdateUsageDisplay();
-        _ = SyncDeepLUsageAsync();
-
+    /// <summary>Registers both hotkeys and returns the ones another program already owns.</summary>
+    private List<string> RegisterHotkeys()
+    {
+        _hotkeys?.Dispose();
         _hotkeys = new GlobalHotkeys();
         var failed = new List<string>();
         if (!_hotkeys.TryRegister(_settings.TranslateHotkey, () => StartCapture(CaptureMode.Translate)))
             failed.Add(_settings.TranslateHotkey.ToString());
         if (!_hotkeys.TryRegister(_settings.ImageSearchHotkey, () => StartCapture(CaptureMode.ImageSearch)))
             failed.Add(_settings.ImageSearchHotkey.ToString());
+        return failed;
+    }
 
-        if (failed.Count > 0)
-            _tray.ShowBalloon("Горячие клавиши заняты",
-                $"Не удалось назначить {string.Join(", ", failed)} — их использует другая программа. Доступно меню в трее.",
-                isError: true);
-        else
-            _tray.ShowBalloon("LensTool запущен",
-                $"{_settings.TranslateHotkey} — перевод, {_settings.ImageSearchHotkey} — поиск по картинке.");
+    private bool ReportHotkeyConflicts(List<string> failed)
+    {
+        if (failed.Count == 0)
+            return false;
+        _tray?.ShowBalloon("Горячие клавиши заняты",
+            $"Не удалось назначить {string.Join(", ", failed)} — их использует другая программа. Измените их в настройках.",
+            isError: true);
+        return true;
+    }
+
+    private void OpenSettings()
+    {
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+
+        // While the dialog is open the hotkeys are released, so the hotkey field can record the current combinations.
+        _hotkeys?.Dispose();
+        _hotkeys = null;
+        _settingsWindow = new SettingsWindow(_settings, _autostart, Environment.ProcessPath!);
+        try
+        {
+            if (_settingsWindow.ShowDialog() == true && _settingsWindow.Result is { } updated)
+                ApplySettings(updated);
+        }
+        finally
+        {
+            _settingsWindow = null;
+            ReportHotkeyConflicts(RegisterHotkeys());
+        }
+    }
+
+    private void ApplySettings(AppSettings updated)
+    {
+        try
+        {
+            SettingsStore.Save(updated, SettingsStore.DefaultPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error("Не удалось сохранить настройки", ex);
+            _tray?.ShowBalloon("Настройки не сохранены", ex.Message, isError: true);
+            return;
+        }
+
+        if (updated.OcrLanguage != _settings.OcrLanguage)
+            _ocr = null; // recreated with the new language on the next capture
+        _settings = updated;
+        BuildTranslation();
+        BuildTrayMenu();
+        UpdateUsageDisplay();
+        AppLog.Info($"Настройки сохранены: движки {string.Join(", ", _settings.TranslationEngines)}, " +
+                    $"перевод на {_settings.TargetLanguage}, клавиши {_settings.TranslateHotkey} / {_settings.ImageSearchHotkey}");
     }
 
     private async void StartCapture(CaptureMode mode)

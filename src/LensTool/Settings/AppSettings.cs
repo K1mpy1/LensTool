@@ -19,11 +19,14 @@ public sealed record HotkeyGesture(ModifierKeys Modifiers, Key Key)
 }
 
 /// <summary>
-/// Application settings. Defaults only for now;
-/// persistence and a settings window come in a later stage.
+/// Application settings, stored as JSON by <see cref="SettingsStore"/> and edited in the settings window.
+/// Missing values in the file keep the defaults below. API keys are not here: they live in environment variables.
 /// </summary>
-public sealed class AppSettings
+public sealed record AppSettings
 {
+    /// <summary>Engines that exist in the app, in the order they are tried.</summary>
+    public static IReadOnlyList<string> KnownEngines { get; } = ["Google", "DeepL", "Offline"];
+
     public HotkeyGesture TranslateHotkey { get; init; } = new(ModifierKeys.Control | ModifierKeys.Alt, Key.T);
 
     public HotkeyGesture ImageSearchHotkey { get; init; } = new(ModifierKeys.Control | ModifierKeys.Alt, Key.S);
@@ -37,10 +40,7 @@ public sealed class AppSettings
     /// <summary>Target for text that is already in <see cref="TargetLanguage"/>.</summary>
     public string FallbackTargetLanguage { get; init; } = "EN-US";
 
-    /// <summary>
-    /// Translation engines in the order they are tried. Available: "Google", "DeepL", "Offline".
-    /// Only the offline engine is enabled; the online ones stay in code and can be added back here.
-    /// </summary>
+    /// <summary>Enabled translation engines in the order they are tried (see <see cref="KnownEngines"/>). Default: offline only.</summary>
     public IReadOnlyList<string> TranslationEngines { get; init; } = ["Offline"];
 
     /// <summary>Free monthly character limit per engine (Google Basic and DeepL API Free: 500 000).</summary>

@@ -77,9 +77,15 @@ public sealed class WindowsOcrEngine : IOcrEngine
 
     private async Task<OcrResult> RecognizeInDetectedLanguageAsync(BitmapSource image, OcrResult result, CancellationToken ct)
     {
+        string? previous = null;
         for (int hop = 0; hop < MaxLanguageHops; hop++)
         {
             string language = LanguageDetector.Detect(result.Text);
+            // The re-read text looks like yet another language: the guess is unstable
+            // (e.g. Spanish without its recognizer), so keep what we have rather than hop around.
+            if (previous is not null && language != previous)
+                break;
+            previous = language;
             var better = EngineFor(language) ?? (LanguageDetector.IsLatin(language) ? EngineFor("en") : null);
             if (better is null || better.RecognizerLanguage.LanguageTag == result.Language)
                 break;
@@ -90,7 +96,7 @@ public sealed class WindowsOcrEngine : IOcrEngine
             AppLog.Info($"OCR: похоже на «{language}», перераспознан как {again.Language}");
             result = again;
         }
-        return result;
+        return result with { TextLanguage = previous };
     }
 
     private async Task<OcrResult> TryOtherRecognizersAsync(BitmapSource image, OcrResult empty, CancellationToken ct)

@@ -68,7 +68,7 @@ public static partial class LanguageDetector
     private static readonly (string Language, HashSet<string> Words)[] CommonWords =
     [
         ("en", ["the", "and", "is", "are", "of", "to", "you", "that", "it", "with", "for", "this", "was", "have", "not"]),
-        ("es", ["el", "los", "las", "y", "es", "por", "para", "con", "una", "pero", "muy", "está", "como", "del", "lo"]),
+        ("es", ["el", "los", "las", "y", "es", "por", "para", "con", "una", "pero", "muy", "está", "como", "del", "lo", "hoy", "hace", "dónde", "qué", "más", "bien", "buen", "tiene"]),
         ("fr", ["le", "les", "et", "est", "des", "une", "pas", "pour", "dans", "vous", "du", "ce", "sur", "au", "avec"]),
         ("de", ["der", "die", "das", "und", "ist", "nicht", "mit", "ein", "eine", "ich", "sie", "zu", "auf", "für", "den"]),
     ];

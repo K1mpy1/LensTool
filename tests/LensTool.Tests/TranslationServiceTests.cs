@@ -17,6 +17,17 @@ public class TranslationServiceTests
     }
 
     [Fact]
+    public async Task KnownSourceLanguageIsPassedToTranslator()
+    {
+        var fake = new FakeTranslator(detected: "ES");
+        var service = new TranslationService(fake, "RU", "EN-US");
+
+        await service.TranslateAsync("Hoy hace buen tiempo", "es");
+
+        Assert.Equal([("RU", "es")], fake.Calls);
+    }
+
+    [Fact]
     public async Task TextAlreadyInTargetLanguageGoesToFallback()
     {
         var fake = new FakeTranslator(detected: "RU");

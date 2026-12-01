@@ -340,7 +340,7 @@ public partial class App : Application
 
             text = OcrTextLayout.ToParagraphs(ocr.Lines);
             popup.ShowStatus("Перевожу…", text);
-            var translation = await _translation.TranslateAsync(text, cancel.Token);
+            var translation = await _translation.TranslateAsync(text, ocr.TextLanguage, cancel.Token);
 
             string engine = translation.Engine ?? "";
             popup.ShowTranslation(

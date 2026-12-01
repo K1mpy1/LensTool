@@ -8,9 +8,11 @@ public sealed class TranslationService(ITranslator translator, string targetLang
 {
     public ITranslator Translator => translator;
 
-    public async Task<TranslationResult> TranslateAsync(string text, CancellationToken cancellationToken = default)
+    /// <param name="sourceLanguage">Language of the text when already known (e.g. from OCR); null = detect.</param>
+    public async Task<TranslationResult> TranslateAsync(string text, string? sourceLanguage = null,
+        CancellationToken cancellationToken = default)
     {
-        var result = await translator.TranslateAsync(text, targetLanguage, cancellationToken: cancellationToken);
+        var result = await translator.TranslateAsync(text, targetLanguage, sourceLanguage, cancellationToken);
         if (!SameLanguage(result.DetectedSourceLanguage, targetLanguage))
             return result;
 

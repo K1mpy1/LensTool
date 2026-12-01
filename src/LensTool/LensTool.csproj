@@ -16,6 +16,7 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyTitle>LensTool</AssemblyTitle>
     <Product>LensTool</Product>
+    <Version>1.0.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

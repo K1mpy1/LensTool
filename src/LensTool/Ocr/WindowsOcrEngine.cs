@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -14,7 +15,7 @@ namespace LensTool.Ocr;
 /// OCR using the built-in Windows engine (Windows.Media.Ocr). Works offline;
 /// available languages are those with installed Windows language packs.
 /// </summary>
-public sealed class WindowsOcrEngine : IOcrEngine
+public sealed partial class WindowsOcrEngine : IOcrEngine
 {
     // Windows OCR struggles with lines below ~20 px, while UI text at 100% is 12–16 px.
     // If lines come out small, the image is upscaled and recognized again.
@@ -22,8 +23,9 @@ public sealed class WindowsOcrEngine : IOcrEngine
     private const double TargetLineHeight = 40;
     private const double MaxScale = 4;
 
-    // After the first pass, at most this many re-recognitions with a better-suited recognizer.
-    private const int MaxLanguageHops = 2;
+    // After the first pass, at most this many re-recognitions with a better-suited recognizer
+    // (e.g. Spanish: profile ru → en-US, whose output finally looks Spanish → es-ES). Each recognizer runs once.
+    private const int MaxLanguageHops = 3;
 
     private readonly WinOcrEngine _engine;
     private readonly bool _auto;
@@ -78,17 +80,22 @@ public sealed class WindowsOcrEngine : IOcrEngine
     private async Task<OcrResult> RecognizeInDetectedLanguageAsync(BitmapSource image, OcrResult result, CancellationToken ct)
     {
         string? previous = null;
+        var tried = new HashSet<string> { result.Language };
         for (int hop = 0; hop < MaxLanguageHops; hop++)
         {
             string language = LanguageDetector.Detect(result.Text);
-            // The re-read text looks like yet another language: the guess is unstable
-            // (e.g. Spanish without its recognizer), so keep what we have rather than hop around.
-            if (previous is not null && language != previous)
+            var own = EngineFor(language);
+            // The re-read text looks like yet another language that has no recognizer of its own: the guess
+            // is unstable (e.g. Spanish without its pack), so keep what we have rather than hop around.
+            if (previous is not null && language != previous && own is null)
                 break;
+            var better = own ?? (LanguageDetector.IsLatin(language) ? EngineFor("en") : null);
+            if (better is null || !tried.Add(better.RecognizerLanguage.LanguageTag))
+            {
+                previous ??= language;
+                break;
+            }
             previous = language;
-            var better = EngineFor(language) ?? (LanguageDetector.IsLatin(language) ? EngineFor("en") : null);
-            if (better is null || better.RecognizerLanguage.LanguageTag == result.Language)
-                break;
 
             var again = await RecognizeWithAsync(better, image, ct);
             if (again.IsEmpty)
@@ -96,8 +103,42 @@ public sealed class WindowsOcrEngine : IOcrEngine
             AppLog.Info($"OCR: похоже на «{language}», перераспознан как {again.Language}");
             result = again;
         }
+
+        if (previous is not null && LanguageDetector.IsLatin(previous))
+            (result, previous) = await PickBestLatinAsync(image, result, previous, tried, ct);
         return result with { TextLanguage = previous };
     }
+
+    /// <summary>
+    /// A wrong recognizer garbles accented letters so much that short Latin text may pass for another language
+    /// (Spanish read as English gets "ö" and looks German). So unless the text is plainly English, it is also
+    /// read with each installed Latin-language recognizer, and the reading that looks most like its own
+    /// recognizer's language wins.
+    /// </summary>
+    private async Task<(OcrResult, string)> PickBestLatinAsync(BitmapSource image, OcrResult result, string language,
+        HashSet<string> tried, CancellationToken ct)
+    {
+        int best = LanguageDetector.LatinScore(result.Text, language);
+        if (language == "en" && best >= ClearlyEnglish)
+            return (result, language);
+
+        foreach (string candidate in LanguageDetector.Languages.Where(l => l != "en" && LanguageDetector.IsLatin(l)))
+        {
+            if (EngineFor(candidate) is not { } engine || !tried.Add(engine.RecognizerLanguage.LanguageTag))
+                continue;
+            var again = await RecognizeWithAsync(engine, image, ct);
+            int score = LanguageDetector.LatinScore(again.Text, candidate);
+            if (score > best && LanguageDetector.Detect(again.Text) == candidate)
+            {
+                AppLog.Info($"OCR: распознаватель {again.Language} дал текст, больше похожий на «{candidate}»");
+                (result, language, best) = (again, candidate, score);
+            }
+        }
+        return (result, language);
+    }
+
+    // Two or more common English words: no need to try other Latin recognizers.
+    private const int ClearlyEnglish = 2;
 
     private async Task<OcrResult> TryOtherRecognizersAsync(BitmapSource image, OcrResult empty, CancellationToken ct)
     {
@@ -163,7 +204,7 @@ public sealed class WindowsOcrEngine : IOcrEngine
                 var r = word.BoundingRect;
                 bounds.Union(new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale));
             }
-            lines.Add(new OcrLine(line.Text, bounds));
+            lines.Add(new OcrLine(JoinCjk(line.Text), bounds));
         }
         return new OcrResult(lines, engine.RecognizerLanguage.LanguageTag);
     }
@@ -189,6 +230,14 @@ public sealed class WindowsOcrEngine : IOcrEngine
         source.CopyPixels(pixels, stride, 0);
         return SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(), BitmapPixelFormat.Bgra8, width, height, BitmapAlphaMode.Premultiplied);
     }
+
+    /// <summary>Windows OCR puts a space between every Japanese/Chinese character; the script uses none.</summary>
+    internal static string JoinCjk(string text) => CjkGap().Replace(text, "");
+
+    private const string Cjk = @"\p{IsHiragana}\p{IsKatakana}\p{IsCJKUnifiedIdeographs}\p{IsCJKSymbolsandPunctuation}\p{IsHalfwidthandFullwidthForms}";
+
+    [GeneratedRegex($@"(?<=[{Cjk}])\s+(?=[{Cjk}])")]
+    private static partial Regex CjkGap();
 
     private static double MaxScaleFor(BitmapSource image) =>
         Math.Floor(WinOcrEngine.MaxImageDimension / (double)Math.Max(image.PixelWidth, image.PixelHeight));

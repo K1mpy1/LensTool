@@ -41,6 +41,17 @@ public static partial class LanguageDetector
 
     private static string DetectLatinLanguage(string text)
     {
+        var scores = LatinScores(text);
+        var best = scores.MaxBy(s => s.Value);
+        return best.Value > scores["en"] ? best.Key : "en";
+    }
+
+    /// <summary>How strongly the text looks like a Latin-script language (0 when it is not one).</summary>
+    public static int LatinScore(string text, string language) =>
+        LatinScores(text).GetValueOrDefault(language);
+
+    private static Dictionary<string, int> LatinScores(string text)
+    {
         var scores = new Dictionary<string, int> { ["en"] = 0, ["es"] = 0, ["fr"] = 0, ["de"] = 0 };
 
         // Letters that English does not use count double: they are strong evidence.
@@ -59,9 +70,7 @@ public static partial class LanguageDetector
                 if (words.Contains(word.Value))
                     scores[language]++;
         }
-
-        var best = scores.MaxBy(s => s.Value);
-        return best.Value > scores["en"] ? best.Key : "en";
+        return scores;
     }
 
     // Frequent words that are distinctive for one language (shared ones like "la", "de", "en" are left out).

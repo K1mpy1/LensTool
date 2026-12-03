@@ -32,12 +32,26 @@ public class WindowsOcrEngineTests
     [InlineData("Нажмите Save, чтобы сохранить файл", "ru")]
     // German has its own recognizer installed here (de-DE), so it is read with it.
     [InlineData("Die Katze schläft und der Hund spielt im Garten", "de-DE")]
+    // Japanese comes back without the spaces Windows OCR puts between characters.
+    [InlineData("今日はいい天気ですね", "ja")]
     public async Task AutoModePicksEngineByScript(string text, string expectedLanguage)
     {
         var result = await new WindowsOcrEngine().RecognizeAsync(RenderText(text, 14));
 
-        Assert.Equal(Normalize(text), Normalize(result.Text));
         Assert.Equal(expectedLanguage, result.Language);
+        Assert.Equal(Normalize(text), Normalize(result.Text));
+    }
+
+    // Read by ru, then en-US, the text looks German (ö); es-ES must still win and keep the accents.
+    // Windows OCR itself may still confuse l/I and drop spaces at this size, so only the accented words are checked.
+    [Fact]
+    public async Task AutoModeReadsSpanishWithItsOwnRecognizer()
+    {
+        var result = await new WindowsOcrEngine().RecognizeAsync(RenderText("¿Dónde está la estación? El niño juega en el jardín", 14));
+
+        Assert.Equal("es-ES", result.Language);
+        Assert.Equal("es", result.TextLanguage);
+        Assert.All(["¿Dónde", "está", "estación", "niño"], word => Assert.Contains(word, result.Text));
     }
 
     [Fact]
